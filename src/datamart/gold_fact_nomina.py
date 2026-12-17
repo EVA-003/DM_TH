@@ -57,7 +57,12 @@ class GoldNominaDatamart:
         cond_ingreso = df_emp["fecha_ingreso_dt"].isna() | (df_emp["fecha_ingreso_dt"] <= cutoff_dt)
         cond_retiro = df_emp["fecha_retiro_dt"].isna() | (df_emp["fecha_retiro_dt"] >= start_month_dt)
 
-        df_activos = df_emp[cond_ingreso & cond_retiro].copy()
+        # Excluir registros de agencias temporales en Buk (JIRO S.A.S / 'No aplica' con salario $0)
+        # ya que el personal temporal se incorpora con su salario real y 10% administración desde silver_temporales.
+        cond_no_jiro = ~df_emp["empresa_nombre"].astype(str).str.contains("JIRO", case=False, na=False)
+        cond_salario_valido = df_emp["salario_base"].fillna(0.0) > 0.0
+
+        df_activos = df_emp[cond_ingreso & cond_retiro & cond_no_jiro & cond_salario_valido].copy()
         # Preservar contratos por colaborador y razón social (evitar descartar contratos duales ART MODE / MAS SAS)
         dedup_subset = ["colaborador_id"] if "colaborador_id" in df_activos.columns else ["documento", "empresa_nombre"]
         df_activos = df_activos.drop_duplicates(subset=dedup_subset, keep="last")
@@ -120,8 +125,15 @@ class GoldNominaDatamart:
                     "Directa",
                     "Indirecta"
                 )
+                # Filtrar temporales que no estén ya como directos y asignar ID único para no colapsar en drop_duplicates
+                direct_docs = set(df_activos["documento"].astype(str))
+                df_temp_activos = df_temp_activos[~df_temp_activos["documento"].astype(str).isin(direct_docs)].copy()
+                df_temp_activos = df_temp_activos.drop_duplicates(subset=["documento"], keep="first")
+                if "colaborador_id" in df_activos.columns:
+                    df_temp_activos["colaborador_id"] = pd.Series(
+                        range(9000000, 9000000 + len(df_temp_activos)), index=df_temp_activos.index
+                    )
                 df_activos = pd.concat([df_activos, df_temp_activos], ignore_index=True)
-                df_activos = df_activos.drop_duplicates(subset=dedup_subset, keep="first")
 
         # Totales devengados reales
         df_activos["total_devengado"] = (

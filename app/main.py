@@ -96,14 +96,18 @@ def load_gold_data(year: int = 2026, month: int = 7) -> pd.DataFrame:
             df_temp = df_temp.copy()
             df_temp["fi_dt"] = pd.to_datetime(df_temp["fecha_ingreso"], errors="coerce")
             df_temp["fr_dt"] = pd.to_datetime(df_temp["fecha_retiro"], errors="coerce")
-            cond_vigente = (df_temp["fi_dt"] <= cutoff_dt) & (df_temp["fr_dt"].isna() | (df_temp["fr_dt"] >= start_month_dt))
+            cond_activo = (df_temp["estado"].astype(str).str.upper() == "ACTIVO") if "estado" in df_temp.columns else pd.Series(True, index=df_temp.index)
+            cond_retiro_mes = df_temp["fr_dt"].between(start_month_dt, cutoff_dt)
+            cond_vigente = (df_temp["fi_dt"].isna() | (df_temp["fi_dt"] <= cutoff_dt)) & (cond_activo | cond_retiro_mes)
             df_temp_vigente = df_temp[cond_vigente].copy()
             if not df_temp_vigente.empty:
+                direct_docs = set(df["documento"].astype(str))
+                df_temp_vigente = df_temp_vigente[~df_temp_vigente["documento"].astype(str).isin(direct_docs)].copy()
                 df_temp_vigente["tipo_contrato"] = "Obra o Labor"
                 df_temp_vigente["total_devengado"] = df_temp_vigente["salario_base"]
                 df_temp_vigente["total_carga_prestacional"] = (df_temp_vigente["salario_base"] * 0.38).round(2)
                 df_temp_vigente["costo_total_empleador"] = (df_temp_vigente["salario_base"] + df_temp_vigente["total_carga_prestacional"]).round(2)
-                df = pd.concat([df, df_temp_vigente], ignore_index=True).drop_duplicates(subset=["documento"], keep="first")
+                df = pd.concat([df, df_temp_vigente], ignore_index=True)
 
     _CACHE_GOLD[cache_key] = df
     return df
