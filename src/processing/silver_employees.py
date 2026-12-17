@@ -121,6 +121,13 @@ class SilverEmployeesProcessor:
             location_name = locations_map.get(location_id, "Sede Principal")
 
             salario_base = float(current_job.get("wage") or current_job.get("base_wage") or 0.0)
+            custom_attrs_job = current_job.get("custom_attributes") or {}
+            if not isinstance(custom_attrs_job, dict):
+                custom_attrs_job = {}
+            rango_salarial = str(custom_attrs_job.get("Rango Salarial") or "").strip()
+            from config.mapping_rules import es_salario_integral as check_integral
+            es_integral = check_integral(salario_base, rango_salarial)
+
             fecha_ingreso = emp.get("active_since") or current_job.get("start_date")
             fecha_retiro = emp.get("active_until") or current_job.get("end_date")
             contract_type = current_job.get("type_of_contract") or current_job.get("contract_type") or "Indefinido"
@@ -162,13 +169,15 @@ class SilverEmployeesProcessor:
                 "area_nombre": area_name,
                 "cargo_id": role_id,
                 "cargo_nombre": role_name,
-                "centro_costos": current_job.get("cost_center_id") or "NA",
+                "centro_costos": current_job.get("cost_center") or current_job.get("cost_center_id") or "NA",
                 "sede": location_name,
                 "tipo_contrato": contract_type,
                 "tipo_riesgo_arl": risk_type,
                 "tarifa_arl_pct": tarifa_arl,
                 "valor_arl_estimado": valor_arl_estimado,
                 "salario_base": salario_base,
+                "rango_salarial": rango_salarial,
+                "es_salario_integral": es_integral,
                 "clasificacion_mano_obra": clasif_mo,
                 "eps": str(emp.get("health_company") or "EPS Sura").replace("_", " ").title(),
                 "fondo_pension": (

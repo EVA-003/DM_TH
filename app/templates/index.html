@@ -176,12 +176,26 @@
           <i class="far fa-calendar-alt text-sky-500"></i>
           <span class="text-slate-500 font-medium">Período:</span>
           <select id="global-period-select" onchange="switchPeriod(this.value)" class="bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-lg px-2 py-0.5 text-xs font-black text-slate-900 focus:ring-2 focus:ring-sky-500 cursor-pointer outline-none transition">
+            <option value="2026-01">Enero 2026</option>
+            <option value="2026-02">Febrero 2026</option>
+            <option value="2026-03">Marzo 2026</option>
+            <option value="2026-04">Abril 2026</option>
+            <option value="2026-05">Mayo 2026</option>
             <option value="2026-06">Junio 2026</option>
             <option value="2026-07">Julio 2026</option>
             <option value="2026-08">Agosto 2026</option>
-            <option value="2026-09" selected>Septiembre 2026</option>
+            <option value="2026-09">Septiembre 2026</option>
+            <option value="2026-10">Octubre 2026</option>
+            <option value="2026-11" selected>Noviembre 2026</option>
           </select>
         </div>
+
+        <!-- BOTÓN ACTUALIZAR DATOS 1-CLIC (BUK & LAKEHOUSE) -->
+        <button type="button" id="btn-actualizar-datos" onclick="triggerFullDataUpdate()" class="bg-[#090D16] hover:bg-slate-800 active:scale-95 text-[#E5F973] hover:text-white border border-slate-700 hover:border-[#E5F973] px-3.5 py-2 rounded-xl flex items-center space-x-2 text-xs font-black shadow-md hover:shadow-lg transition-all transform hover:-translate-y-0.5 cursor-pointer group" title="Sincronizar y actualizar toda la información en 1 clic (Buk API & Lakehouse)">
+          <i class="fas fa-rotate text-[#E5F973] group-hover:rotate-180 transition-transform duration-700" id="icon-actualizar-datos"></i>
+          <span>Actualizar Datos</span>
+        </button>
+
         <div onclick="triggerAzureSync()" class="glass-card hover:border-sky-400 px-3 py-1.5 rounded-xl flex items-center space-x-2 text-xs font-semibold cursor-pointer group transition" title="Hacer clic para sincronizar en caliente desde Azure Data Lake (stmaajidwhdev)">
           <i class="fas fa-cloud text-sky-500 group-hover:scale-110 transition-transform"></i>
           <span>Lakehouse: <strong id="header-azure-status" class="text-slate-900">stmaajidwhdev</strong></span>
@@ -372,13 +386,22 @@
               </div>
 
               <!-- 3. PRIMARY HERO CTA: DESCARGA EXCEL OFICIAL -->
-              <a href="/api/download/nomina?year=2026&month=9" id="btn-download-nomina-report" download class="animate-shimmer-btn glow-lime-btn w-full bg-[#E5F973] hover:bg-[#EEFF85] text-slate-950 font-black px-4 py-3 rounded-xl text-xs flex items-center justify-between transition-all duration-300 cursor-pointer group">
+              <a href="/api/download/nomina?year=2026&month=11" id="btn-download-nomina-report" download class="animate-shimmer-btn glow-lime-btn w-full bg-[#E5F973] hover:bg-[#EEFF85] text-slate-950 font-black px-4 py-3 rounded-xl text-xs flex items-center justify-between transition-all duration-300 cursor-pointer group">
                 <span class="flex items-center space-x-2">
                   <i class="fas fa-file-excel text-sm text-slate-950 group-hover:rotate-12 transition-transform"></i>
                   <span>Generar Reporte Mensual</span>
                 </span>
                 <span class="bg-slate-950/15 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md uppercase tracking-wider">Excel .xlsx</span>
               </a>
+
+              <!-- 3B. BOTÓN ACTUALIZAR DATOS EN 1-CLIC (HERO) -->
+              <button type="button" id="btn-hero-actualizar-datos" onclick="triggerFullDataUpdate()" class="w-full bg-slate-900/90 hover:bg-slate-800 text-[#E5F973] border border-slate-700/80 hover:border-[#E5F973]/50 font-black px-3.5 py-2.5 rounded-xl text-xs flex items-center justify-between transition-all cursor-pointer group shadow-sm" title="Actualizar datos directamente en 1 clic">
+                <span class="flex items-center space-x-2">
+                  <i class="fas fa-arrows-rotate text-[#E5F973] text-xs group-hover:rotate-180 transition-transform duration-500" id="icon-hero-actualizar-datos"></i>
+                  <span>Actualizar Información Buk</span>
+                </span>
+                <span class="bg-[#E5F973]/15 text-[#E5F973] text-[9px] font-black px-2 py-0.5 rounded-full uppercase tracking-wider">1-Clic</span>
+              </button>
 
               <!-- 4. SEBAS & REUNIÓN DIRECCIÓN (CHAMPAGNE GOLD LUXURY) -->
               <button type="button" onclick="openSebasDirectorAuditModal()" class="w-full bg-gradient-to-r from-amber-500/15 to-amber-600/10 hover:from-amber-500/25 hover:to-amber-600/20 text-amber-200 border border-amber-400/30 hover:border-amber-400/60 font-black px-3.5 py-2.5 rounded-xl text-xs flex items-center justify-between transition-all cursor-pointer group shadow-xs">
@@ -4141,7 +4164,7 @@
 
   <script>
     let currentPeriodYear = 2026;
-    let currentPeriodMonth = 9;
+    let currentPeriodMonth = 11;
     let rawNominaData = [];
     let currentFilteredData = [];
     let currentSortColumn = 'costo_total_empleador';
@@ -4155,7 +4178,7 @@
       currentPeriodYear = parseInt(parts[0]);
       currentPeriodMonth = parseInt(parts[1]);
 
-      const monthNames = { 6: 'Junio', 7: 'Julio', 8: 'Agosto', 9: 'Septiembre' };
+      const monthNames = { 1: 'Enero', 2: 'Febrero', 3: 'Marzo', 4: 'Abril', 5: 'Mayo', 6: 'Junio', 7: 'Julio', 8: 'Agosto', 9: 'Septiembre', 10: 'Octubre', 11: 'Noviembre', 12: 'Diciembre' };
       const mName = monthNames[currentPeriodMonth] || `Mes ${currentPeriodMonth}`;
 
       // Update header select if triggered externally
@@ -7083,6 +7106,8 @@
             <th class="py-2.5 px-3 text-right border-r border-slate-700">ARL</th>
             <th class="py-2.5 px-3 text-right border-r border-slate-700">Tasa ARL</th>
             <th class="py-2.5 px-3 text-right border-r border-slate-700">Caja Comp. (4%)</th>
+            <th class="py-2.5 px-3 text-right border-r border-slate-700">ICBF (3%)</th>
+            <th class="py-2.5 px-3 text-right border-r border-slate-700">SENA (2%)</th>
             <th class="py-2.5 px-3 text-right border-r border-slate-700">Cesantías (8.33%)</th>
             <th class="py-2.5 px-3 text-right border-r border-slate-700">Int. Cesantías (1%)</th>
             <th class="py-2.5 px-3 text-right border-r border-slate-700">Prima Legal (8.33%)</th>
@@ -7150,6 +7175,8 @@
               <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">$${Math.round(r.riesgos_laborales || 0).toLocaleString()}</td>
               <td class="py-2 px-3 text-right border-r border-slate-100 font-mono text-slate-500">${(Number(r.tasa_riesgos_laborales || 0.00522) * 100).toFixed(3)}%</td>
               <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">$${Math.round(r.caja_compensacion || 0).toLocaleString()}</td>
+              <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">${(r.icbf || 0) > 0 ? '$' + Math.round(r.icbf).toLocaleString() : '$0'}</td>
+              <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">${(r.sena || 0) > 0 ? '$' + Math.round(r.sena).toLocaleString() : '$0'}</td>
               <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">$${Math.round(r.cesantias || 0).toLocaleString()}</td>
               <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">$${Math.round(r.intereses_cesantias || 0).toLocaleString()}</td>
               <td class="py-2 px-3 text-right border-r border-slate-100 text-slate-700">$${Math.round(r.prima_legal || 0).toLocaleString()}</td>
@@ -7198,7 +7225,7 @@
             <tr class="text-xs bg-slate-950 text-white font-mono">
               <td colspan="10" class="py-2.5 px-3 text-left font-sans uppercase font-black text-slate-400">TOTALES REGISTROS EN PANTALLA (${displayRows.length})</td>
               <td class="py-2.5 px-3 text-right font-black text-white">$${Math.round(sumSal).toLocaleString()}</td>
-              <td colspan="15" class="py-2.5 px-3"></td>
+              <td colspan="${17 + (activeCustomColumns || []).length}" class="py-2.5 px-3"></td>
               <td class="py-2.5 px-3 text-right font-black text-[#E5F973]">$${Math.round(sumDev).toLocaleString()}</td>
               <td class="py-2.5 px-3 text-right font-black text-emerald-400">$${Number(sumCosto).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td>
               <td class="py-2.5 px-4 text-center text-[10px] text-slate-400 font-sans">Cuadrado 100%</td>
@@ -9137,7 +9164,7 @@
         // Update Download Link & Button
         const downloadBtn = document.getElementById('btn-download-dane-excel');
         const downloadText = document.getElementById('dane-download-text');
-        const monthNames = { 6: 'Junio', 7: 'Julio', 8: 'Agosto', 9: 'Septiembre' };
+        const monthNames = { 1: 'Enero', 2: 'Febrero', 3: 'Marzo', 4: 'Abril', 5: 'Mayo', 6: 'Junio', 7: 'Julio', 8: 'Agosto', 9: 'Septiembre', 10: 'Octubre', 11: 'Noviembre', 12: 'Diciembre' };
         const monthName = monthNames[currentDaneMonth] || `Mes ${currentDaneMonth}`;
         if (downloadBtn) downloadBtn.href = `/api/download/dane-excel?year=2026&month=${currentDaneMonth}`;
         if (downloadText) downloadText.textContent = `Descargar Formulario DANE ${monthName} (.xlsx)`;
@@ -9414,6 +9441,47 @@
       } else if (type === 'otros') {
         if (searchInput) searchInput.value = 'ART MODE';
         handleSearch('ART MODE');
+      }
+    }
+
+    async function triggerFullDataUpdate() {
+      const btn = document.getElementById('btn-actualizar-datos');
+      const icon = document.getElementById('icon-actualizar-datos');
+      const heroBtn = document.getElementById('btn-hero-actualizar-datos');
+      const heroIcon = document.getElementById('icon-hero-actualizar-datos');
+
+      if (icon) icon.classList.add('fa-spin');
+      if (heroIcon) heroIcon.classList.add('fa-spin');
+      if (btn) btn.classList.add('opacity-75', 'cursor-wait');
+      if (heroBtn) heroBtn.classList.add('opacity-75', 'cursor-wait');
+
+      showToast('Sincronizando información en 1-Clic con Buk y Lakehouse...', 'info', 'Actualizando Datos');
+
+      try {
+        const res = await fetch('/api/sync/full', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ year: currentPeriodYear, month: currentPeriodMonth })
+        });
+        const data = await res.json();
+
+        if (data.status === 'success') {
+          showToast(`¡Información actualizada con éxito! ${data.colaboradores_total} colaboradores conciliados.`, 'success', 'Actualización Completada');
+          await initDashboard(currentPeriodYear, currentPeriodMonth);
+          if (typeof checkPendingAdjustmentsCount === 'function') await checkPendingAdjustmentsCount();
+          if (typeof fetchVacSolicitudes === 'function') await fetchVacSolicitudes();
+          if (typeof loadAdjustments === 'function') await loadAdjustments();
+        } else {
+          showToast(data.message || 'Error al actualizar datos.', 'error', 'Error');
+        }
+      } catch (e) {
+        console.error('Error al actualizar:', e);
+        showToast('No se pudo conectar con el servicio de actualización.', 'error', 'Error de Conexión');
+      } finally {
+        if (icon) icon.classList.remove('fa-spin');
+        if (heroIcon) heroIcon.classList.remove('fa-spin');
+        if (btn) btn.classList.remove('opacity-75', 'cursor-wait');
+        if (heroBtn) heroBtn.classList.remove('opacity-75', 'cursor-wait');
       }
     }
 

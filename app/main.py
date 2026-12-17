@@ -211,6 +211,43 @@ async def sync_buk_api(payload: dict = None):
     }
 
 
+@app.post("/api/sync/full")
+async def sync_full_pipeline(payload: dict = None):
+    """
+    Sincronización 1-Clic:
+    1. Invalida cachés en memoria
+    2. Recarga datos frescos de Azure Data Lake (o procesa Datamart mensual)
+    3. Retorna conteo de colaboradores y métricas actualizadas
+    """
+    global _CACHE_GOLD, _CACHE_VACATIONS, _CACHE_TI
+    year = int(payload.get("year", 2026)) if payload else 2026
+    month = int(payload.get("month", 9)) if payload else 9
+
+    # 1. Limpiar cachés
+    azure_data_service.clear_cache()
+    _CACHE_GOLD.clear()
+    _CACHE_VACATIONS = None
+    _CACHE_TI.clear()
+
+    # 2. Recargar datos del período seleccionado
+    df_nom = load_gold_data(year, month)
+    df_vac = load_vacations_data()
+    df_ti = load_ti_data(year, month)
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return {
+        "status": "success",
+        "timestamp": now_str,
+        "periodo": f"{year}-{month:02d}",
+        "colaboradores_total": len(df_nom),
+        "vacaciones_total": len(df_vac),
+        "ti_novedades_total": len(df_ti),
+        "masa_salarial": float(df_nom["salario_base"].sum()) if not df_nom.empty and "salario_base" in df_nom.columns else 0.0,
+        "costo_total": float(df_nom["costo_total_empleador"].sum()) if not df_nom.empty and "costo_total_empleador" in df_nom.columns else 0.0,
+        "message": f"Información de {year}-{month:02d} actualizada al 100% con Buk y Lakehouse."
+    }
+
+
 @app.get("/api/kpis")
 async def get_kpis(year: int = 2026, month: int = 9):
     df = load_gold_data(year, month)
@@ -1638,13 +1675,19 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
         if ("obra" in str(r.get("tipo_contrato", "")).lower() or "temporal" in str(r.get("tipo_contrato", "")).lower()) and admin_temp == 0.0:
             admin_temp = round(sal_26 * 0.10, 2)
             
-        salud = round(sal_26 * 0.085, 2)
-        pension = round(sal_26 * 0.12, 2)
-        arl = round(sal_26 * tarifa_arl, 2)
-        caja = round(sal_26 * 0.04, 2)
-        ces = round(sal_26 * 0.0833, 2)
-        intereses = round(sal_26 * 0.01, 2)
-        prima = round(sal_26 * 0.0833, 2)
+        es_integral_row = (sal_26 >= 1750905 * 13) or ("integral" in str(r.get("rango_salarial", "")).lower())
+        aplica_parafiscales = es_integral_row or (sal_26 > 1750905 * 10)
+        base_ibc = sal_26 * 0.70 if es_integral_row else sal_26
+
+        salud = round(base_ibc * 0.085, 2)
+        pension = round(base_ibc * 0.12, 2)
+        arl = round(base_ibc * tarifa_arl, 2)
+        caja = round(base_ibc * 0.04, 2)
+        icbf = round(base_ibc * 0.03, 2) if aplica_parafiscales else 0.0
+        sena = round(base_ibc * 0.02, 2) if aplica_parafiscales else 0.0
+        ces = 0.0 if es_integral_row else round(sal_26 * 0.0833, 2)
+        intereses = 0.0 if es_integral_row else round(sal_26 * 0.01, 2)
+        prima = 0.0 if es_integral_row else round(sal_26 * 0.0833, 2)
         vac = round(sal_26 * 0.0417, 2)
         aux_tr = 249095.0 if sal_26 <= 2 * 1750905 else 0.0
         
@@ -1662,7 +1705,7 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
                 extra_cost += c_val
 
         dev = round(sal_26 + aux_tr + aux_rod + aux_extra + he + com + extra_dev, 2)
-        costo = round(sal_26 + salud + pension + arl + caja + ces + intereses + prima + vac + aux_tr + aux_rod + aux_extra + admin_temp + he + com + extra_cost, 2)
+        costo = round(sal_26 + salud + pension + arl + caja + icbf + sena + ces + intereses + prima + vac + aux_tr + aux_rod + aux_extra + admin_temp + he + com + extra_cost, 2)
         
         c_mo_raw = str(r.get("clasificacion_mano_obra", ""))
         if "Directa" in c_mo_raw and "Indirecta" not in c_mo_raw:
@@ -1710,8 +1753,8 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
             "riesgos_laborales": arl,
             "tasa_riesgos_laborales": tarifa_arl,
             "caja_compensacion": caja,
-            "icbf": 0.0,
-            "sena": 0.0,
+            "icbf": icbf,
+            "sena": sena,
             "cesantias": ces,
             "intereses_cesantias": intereses,
             "prima_legal": prima,
@@ -1725,15 +1768,38 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
             "costo_total_maaji": costo,
             "total_devengado": dev,
             "tipo_obra": tipo_obra,
+            "centro_costos": str(r.get("centro_costos") or "NA").strip(),
             "custom_values": custom_vals
         }
         nomina_records.append(record)
         
     meses_keys = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"]
-    hist_hc = {1: 344, 2: 342, 3: 353, 4: 371, 5: 359, 6: 327, 7: 327, 8: 331, 9: len(df_sorted)}
-    hist_costo = {1: 1873414812, 2: 1889237257, 3: 1981171857, 4: 2097912389, 5: 1968619505, 6: 1790080609, 7: 1800586920, 8: 1776252171, 9: round(tot_costo)}
-    hist_mod = {1: 350456321, 2: 344105198, 3: 376152765, 4: 397337000, 5: 360190720, 6: 269864158, 7: 349052356, 8: 332975962, 9: round(tot_mod)}
-    hist_moi = {1: 1522958491, 2: 1545132060, 3: 1606143092, 4: 1700575389, 5: 1608428785, 6: 1520216451, 7: 1451534564, 8: 1443276209, 9: round(tot_moi)}
+    hist_hc = {1: 344, 2: 342, 3: 353, 4: 371, 5: 359, 6: 327, 7: 327, 8: 331, 9: 317}
+    hist_costo = {1: 1873414812, 2: 1889237257, 3: 1981171857, 4: 2097912389, 5: 1968619505, 6: 1790080609, 7: 1800586920, 8: 1776252171, 9: 1705348161}
+    hist_mod = {1: 350456321, 2: 344105198, 3: 376152765, 4: 397337000, 5: 360190720, 6: 269864158, 7: 349052356, 8: 332975962, 9: 318552256}
+    hist_moi = {1: 1522958491, 2: 1545132060, 3: 1606143092, 4: 1700575389, 5: 1608428785, 6: 1520216451, 7: 1451534564, 8: 1443276209, 9: 1386795904}
+
+    # Cargar meses intermedios existentes (ej. Octubre cuando se consulta Noviembre)
+    for m_prev in range(1, month):
+        if m_prev not in hist_hc:
+            try:
+                df_prev = load_gold_data(year, m_prev)
+                if df_prev is not None and not df_prev.empty:
+                    hist_hc[m_prev] = len(df_prev)
+                    c_prev = float(df_prev["costo_total_empleador"].fillna(0).sum())
+                    hist_costo[m_prev] = round(c_prev)
+                    is_mod_p = df_prev["clasificacion_mano_obra"].astype(str).str.contains(r"\bDirecta\b|MOD", case=False, na=False) & ~df_prev["clasificacion_mano_obra"].astype(str).str.contains("Indirecta", case=False)
+                    m_dir = float(df_prev[is_mod_p]["costo_total_empleador"].fillna(0).sum())
+                    hist_mod[m_prev] = round(m_dir)
+                    hist_moi[m_prev] = round(c_prev - m_dir)
+            except Exception:
+                pass
+
+    # Asignar siempre las cifras reales calculadas al mes consultado
+    hist_hc[month] = len(df_sorted)
+    hist_costo[month] = round(tot_costo)
+    hist_mod[month] = round(tot_mod)
+    hist_moi[month] = round(tot_moi)
     
     active_months_slice = meses_keys[:month]
     consolidado_cols = ["Métrica / Concepto"] + active_months_slice + ["Total Acumulado"]
@@ -1762,13 +1828,17 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
         {"categoria": "Riesgos Laborales", "concepto": "ARL Riesgo I", "empleado": "0.0%", "empleador": "0.522%", "total": "0.522%"},
         {"categoria": "Riesgos Laborales", "concepto": "ARL Riesgo II", "empleado": "0.0%", "empleador": "1.044%", "total": "1.044%"},
         {"categoria": "Riesgos Laborales", "concepto": "ARL Riesgo IV", "empleado": "0.0%", "empleador": "4.350%", "total": "4.350%"},
-        {"categoria": "Parafiscales", "concepto": "Caja Compensación Familiar", "empleado": "0.0%", "empleador": "4.0%", "total": "4.0%"},
-        {"categoria": "Parafiscales", "concepto": "ICBF / SENA", "empleado": "0.0%", "empleador": "Exonerado Art. 114-1 E.T.", "total": "0.0%"},
-        {"categoria": "Prestaciones Sociales", "concepto": "Cesantías", "empleado": "0.0%", "empleador": "8.33%", "total": "8.33%"},
-        {"categoria": "Prestaciones Sociales", "concepto": "Intereses a las Cesantías", "empleado": "0.0%", "empleador": "1.0% mensual", "total": "1.0%"},
-        {"categoria": "Prestaciones Sociales", "concepto": "Prima Legal", "empleado": "0.0%", "empleador": "8.33%", "total": "8.33%"},
-        {"categoria": "Prestaciones Sociales", "concepto": "Vacaciones", "empleado": "0.0%", "empleador": "4.17%", "total": "4.17%"},
+        {"categoria": "Parafiscales", "concepto": "Caja Compensación Familiar", "empleado": "0.0%", "empleador": "4.0% (70% Integral)", "total": "4.0%"},
+        {"categoria": "Parafiscales", "concepto": "ICBF (> 10 SMMLV / Integral)", "empleado": "0.0%", "empleador": "3.0% (70% Integral)", "total": "3.0%"},
+        {"categoria": "Parafiscales", "concepto": "SENA (> 10 SMMLV / Integral)", "empleado": "0.0%", "empleador": "2.0% (70% Integral)", "total": "2.0%"},
+        {"categoria": "Prestaciones Sociales", "concepto": "Cesantías (0% Integral)", "empleado": "0.0%", "empleador": "8.33%", "total": "8.33%"},
+        {"categoria": "Prestaciones Sociales", "concepto": "Intereses a las Cesantías (0% Integral)", "empleado": "0.0%", "empleador": "1.0% mensual", "total": "1.0%"},
+        {"categoria": "Prestaciones Sociales", "concepto": "Prima Legal (0% Integral)", "empleado": "0.0%", "empleador": "8.33%", "total": "8.33%"},
+        {"categoria": "Prestaciones Sociales", "concepto": "Vacaciones (100% Ordinario e Integral)", "empleado": "0.0%", "empleador": "4.17%", "total": "4.17%"},
         {"categoria": "Parámetros Salariales", "concepto": "SMMLV 2026", "empleado": "-", "empleador": "$1.750.905", "total": "$1.750.905"},
+        {"categoria": "Parámetros Salariales", "concepto": "Tope Parafiscales (> 10 SMMLV)", "empleado": "-", "empleador": "$17.509.050", "total": "$17.509.050"},
+        {"categoria": "Parámetros Salariales", "concepto": "Salario Mínimo Integral (13 SMMLV)", "empleado": "-", "empleador": "$22.761.765", "total": "$22.761.765"},
+        {"categoria": "Parámetros Salariales", "concepto": "Factor IBC Salario Integral (Art. 132 CST)", "empleado": "-", "empleador": "70%", "total": "70%"},
         {"categoria": "Parámetros Salariales", "concepto": "Auxilio de Transporte Legal", "empleado": "-", "empleador": "$249.095", "total": "$249.095"}
     ]
     

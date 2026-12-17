@@ -29,15 +29,39 @@ TARIFAS_ARL = {
     "5": 0.06960
 }
 
+# Parámetros Legales Colombia 2026
+SMMLV_2026 = 1750905.0
+AUXILIO_TRANSPORTE_2026 = 249095.0
+TOPE_PARAFISCALES_10_SMMLV_2026 = SMMLV_2026 * 10  # $17,509,050 COP (Art. 114-1 E.T.: > 10 SMMLV paga ICBF y SENA)
+SALARIO_MINIMO_INTEGRAL_2026 = SMMLV_2026 * 13     # $22,761,765 COP (Art. 132 CST: 10 SMMLV + 30% factor prestacional)
+FACTOR_IBC_INTEGRAL = 0.70                         # 70% base de cotización Seguridad Social y Parafiscales
+
 # Factor de Carga Prestacional y Seguridad Social estándar
 PORCENTAJES_PRESTACIONALES = {
-    "cesantias": 0.08333,       # 8.33%
-    "intereses_cesantias": 0.01,# 1.00% mensual (12% anual)
-    "prima_servicios": 0.08333, # 8.33%
-    "vacaciones": 0.04167,      # 4.17%
-    "pension_empleador": 0.12,  # 12.00%
-    "caja_compensacion": 0.04,  # 4.00%
+    "cesantias": 0.08333,       # 8.33% (0% en Salario Integral)
+    "intereses_cesantias": 0.01,# 1.00% mensual (0% en Salario Integral)
+    "prima_servicios": 0.08333, # 8.33% (0% en Salario Integral)
+    "vacaciones": 0.04167,      # 4.17% (100% del salario en ambos regímenes)
+    "salud_empleador": 0.085,   # 8.50% (s/ 70% en Integral)
+    "pension_empleador": 0.12,  # 12.00% (s/ 70% en Integral)
+    "caja_compensacion": 0.04,  # 4.00% (s/ 70% en Integral)
+    "icbf": 0.03,               # 3.00% (> 10 SMMLV s/ 100%; Salario Integral s/ 70%)
+    "sena": 0.02,               # 2.00% (> 10 SMMLV s/ 100%; Salario Integral s/ 70%)
 }
+
+
+def es_salario_integral(salario_base: float, rango_salarial: str = "") -> bool:
+    """
+    Determina si un colaborador tiene Salario Integral (Art. 132 CST):
+    - Marcado explícitamente en Buk ('Rango Salarial' contiene 'integral'), o
+    - Salario base >= 13 SMMLV 2026 ($22,761,765 COP).
+    """
+    if rango_salarial and "integral" in str(rango_salarial).lower():
+        return True
+    try:
+        return float(salario_base or 0.0) >= SALARIO_MINIMO_INTEGRAL_2026
+    except (TypeError, ValueError):
+        return False
 
 def clasificar_mod_moi(cargo: str, area: str = "", centro_costos: str = "") -> str:
     """

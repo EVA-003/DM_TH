@@ -90,17 +90,20 @@ class NominaReportGenerator:
         self.outputs_dir.mkdir(parents=True, exist_ok=True)
 
         df = None
-        gold_path = self.gold_dir / f"fact_nomina_{year}_{month:02d}.parquet"
-        if gold_path.exists():
-            df = pd.read_parquet(gold_path).copy()
-        else:
-            try:
-                from src.database.azure_data_service import azure_data_service
-                if azure_data_service.is_connected():
-                    df = azure_data_service.get_gold_nomina(year, month)
-            except Exception as e:
-                logger.warning(f"Error cargando Gold desde Azure: {e}")
-                df = None
+        # 1. Cloud-First: intentar cargar siempre desde Azure Data Lake (stmaajidwhdev)
+        try:
+            from src.database.azure_data_service import azure_data_service
+            if azure_data_service.is_connected():
+                df = azure_data_service.get_gold_nomina(year, month)
+        except Exception as e:
+            logger.warning(f"Error cargando Gold desde Azure: {e}")
+            df = None
+
+        # 2. Fallback a Datamart local si Azure no está disponible
+        if df is None or df.empty:
+            gold_path = self.gold_dir / f"fact_nomina_{year}_{month:02d}.parquet"
+            if gold_path.exists():
+                df = pd.read_parquet(gold_path).copy()
 
         if df is None or df.empty:
             try:
@@ -178,12 +181,12 @@ class NominaReportGenerator:
         ws_datos.cell(8, 2, 0.0).number_format = "0.0%"
         ws_datos.cell(8, 3, 0.04).number_format = "0.0%"
 
-        ws_datos.cell(9, 1, "ICBF (Solo salario integral)").font = font_normal
+        ws_datos.cell(9, 1, "ICBF (> 10 SMMLV y Salario Integral)").font = font_normal
         ws_datos.cell(9, 2, 0.0).number_format = "0.0%"
         ws_datos.cell(9, 3, 0.03).number_format = "0.0%"
         ws_datos.cell(9, 4, 0.03).number_format = "0.0%"
 
-        ws_datos.cell(10, 1, "SENA (Solo salario integral)").font = font_normal
+        ws_datos.cell(10, 1, "SENA (> 10 SMMLV y Salario Integral)").font = font_normal
         ws_datos.cell(10, 2, 0.0).number_format = "0.0%"
         ws_datos.cell(10, 3, 0.02).number_format = "0.0%"
         ws_datos.cell(10, 4, 0.02).number_format = "0.0%"
@@ -213,6 +216,17 @@ class NominaReportGenerator:
         ws_datos.cell(14, 6, "SMMLV").font = font_bold
         ws_datos.cell(14, 9, 1423500).number_format = "$#,##0"
         ws_datos.cell(14, 10, 1750905).number_format = "$#,##0" # J14 = 1,750,905
+
+        ws_datos.cell(15, 6, "Salario Mínimo Integral (13 SMMLV)").font = font_bold
+        ws_datos.cell(15, 9, 1423500 * 13).number_format = "$#,##0"
+        ws_datos.cell(15, 10, 1750905 * 13).number_format = "$#,##0" # J15 = 22,761,765
+
+        ws_datos.cell(16, 6, "Factor IBC Salario Integral (Art. 132 CST)").font = font_bold
+        ws_datos.cell(16, 10, 0.70).number_format = "0%" # J16 = 70%
+
+        ws_datos.cell(17, 6, "Tope Parafiscales (> 10 SMMLV)").font = font_bold
+        ws_datos.cell(17, 9, 1423500 * 10).number_format = "$#,##0"
+        ws_datos.cell(17, 10, 1750905 * 10).number_format = "$#,##0" # J17 = 17,509,050
 
         ws_datos.cell(3, 15, 1750905).number_format = "$#,##0"  # O3 = SMMLV 2026 para tope auxilio
         ws_datos.cell(3, 16, 1750905).number_format = "$#,##0"
@@ -266,7 +280,8 @@ class NominaReportGenerator:
             "Total Comisiones ",                     # Col AE (31)
             "Total 2026 Costo Maaji",                # Col AF (32)
             "Total 2026 Devengado",                  # Col AG (33)
-            "Tipo de Obra "                          # Col AH (34) - Categoría Mano de Obra Directa vs Indirecta
+            "Tipo de Obra ",                         # Col AH (34) - Categoría Mano de Obra Directa vs Indirecta
+            "Centro de Costos"                       # Col AI (35) - Centro de Costos Oficial Buk
         ]
 
         header_fill = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
@@ -340,15 +355,18 @@ class NominaReportGenerator:
             c_n.number_format = "0.0%"
             c_n.border = border_thin
 
-            c_o = ws_nom.cell(excel_row, 15, f"=+L{excel_row}*'Datos '!$C$3")
+            # Fórmulas dinámicas con soporte Salario Integral (Art. 132 CST: >= 13 SMMLV en 'Datos '!$J$15)
+            # Integral: IBC 70% ('Datos '!$J$16) para Salud, Pensión, ARL, Caja, ICBF y SENA;
+            #           Cesantías = 0, Intereses = 0, Prima = 0; Vacaciones = 4.17% sobre 100%.
+            c_o = ws_nom.cell(excel_row, 15, f"=IF(L{excel_row}>='Datos '!$J$15,L{excel_row}*'Datos '!$J$16*'Datos '!$C$3,L{excel_row}*'Datos '!$C$3)")
             c_o.number_format = "$#,##0"
             c_o.border = border_thin
 
-            c_p = ws_nom.cell(excel_row, 16, f"=+L{excel_row}*'Datos '!$C$4")
+            c_p = ws_nom.cell(excel_row, 16, f"=IF(L{excel_row}>='Datos '!$J$15,L{excel_row}*'Datos '!$J$16*'Datos '!$C$4,L{excel_row}*'Datos '!$C$4)")
             c_p.number_format = "$#,##0"
             c_p.border = border_thin
 
-            c_q = ws_nom.cell(excel_row, 17, f"=+L{excel_row}*R{excel_row}")
+            c_q = ws_nom.cell(excel_row, 17, f"=IF(L{excel_row}>='Datos '!$J$15,L{excel_row}*'Datos '!$J$16*R{excel_row},L{excel_row}*R{excel_row})")
             c_q.number_format = "$#,##0"
             c_q.border = border_thin
 
@@ -356,27 +374,27 @@ class NominaReportGenerator:
             c_r.number_format = "0.00000"
             c_r.border = border_thin
 
-            c_s = ws_nom.cell(excel_row, 19, f"=+L{excel_row}*'Datos '!$C$8")
+            c_s = ws_nom.cell(excel_row, 19, f"=IF(L{excel_row}>='Datos '!$J$15,L{excel_row}*'Datos '!$J$16*'Datos '!$C$8,L{excel_row}*'Datos '!$C$8)")
             c_s.number_format = "$#,##0"
             c_s.border = border_thin
 
-            c_t = ws_nom.cell(excel_row, 20, 0.0)
+            c_t = ws_nom.cell(excel_row, 20, f"=IF(L{excel_row}>='Datos '!$J$15,L{excel_row}*'Datos '!$C$9*'Datos '!$J$16,IF(L{excel_row}>'Datos '!$J$17,L{excel_row}*'Datos '!$C$9,0))")
             c_t.number_format = "$#,##0"
             c_t.border = border_thin
 
-            c_u = ws_nom.cell(excel_row, 21, 0.0)
+            c_u = ws_nom.cell(excel_row, 21, f"=IF(L{excel_row}>='Datos '!$J$15,L{excel_row}*'Datos '!$C$10*'Datos '!$J$16,IF(L{excel_row}>'Datos '!$J$17,L{excel_row}*'Datos '!$C$10,0))")
             c_u.number_format = "$#,##0"
             c_u.border = border_thin
 
-            c_v = ws_nom.cell(excel_row, 22, f"=+L{excel_row}*'Datos '!$C$13")
+            c_v = ws_nom.cell(excel_row, 22, f"=IF(L{excel_row}>='Datos '!$J$15,0,L{excel_row}*'Datos '!$C$13)")
             c_v.number_format = "$#,##0"
             c_v.border = border_thin
 
-            c_w = ws_nom.cell(excel_row, 23, f"=+L{excel_row}*'Datos '!$C$14")
+            c_w = ws_nom.cell(excel_row, 23, f"=IF(L{excel_row}>='Datos '!$J$15,0,L{excel_row}*'Datos '!$C$14)")
             c_w.number_format = "$#,##0"
             c_w.border = border_thin
 
-            c_x = ws_nom.cell(excel_row, 24, f"=+L{excel_row}*'Datos '!$C$15")
+            c_x = ws_nom.cell(excel_row, 24, f"=IF(L{excel_row}>='Datos '!$J$15,0,L{excel_row}*'Datos '!$C$15)")
             c_x.number_format = "$#,##0"
             c_x.border = border_thin
 
@@ -414,7 +432,7 @@ class NominaReportGenerator:
             c_ae.number_format = "$#,##0"
             c_ae.border = border_thin
 
-            c_af = ws_nom.cell(excel_row, 32, f"=+L{excel_row}+O{excel_row}+P{excel_row}+Q{excel_row}+S{excel_row}+V{excel_row}+W{excel_row}+X{excel_row}+Y{excel_row}+Z{excel_row}+AA{excel_row}+IF(ISBLANK(AB{excel_row}),0,AB{excel_row})+IF(ISBLANK(AC{excel_row}),0,AC{excel_row})+AD{excel_row}+IF(ISBLANK(AE{excel_row}),0,AE{excel_row})")
+            c_af = ws_nom.cell(excel_row, 32, f"=+L{excel_row}+O{excel_row}+P{excel_row}+Q{excel_row}+S{excel_row}+T{excel_row}+U{excel_row}+V{excel_row}+W{excel_row}+X{excel_row}+Y{excel_row}+Z{excel_row}+AA{excel_row}+IF(ISBLANK(AB{excel_row}),0,AB{excel_row})+IF(ISBLANK(AC{excel_row}),0,AC{excel_row})+AD{excel_row}+IF(ISBLANK(AE{excel_row}),0,AE{excel_row})")
             c_af.number_format = "$#,##0"
             c_af.font = font_bold
             c_af.border = border_thin
@@ -439,26 +457,42 @@ class NominaReportGenerator:
             c_ah.border = border_thin
             c_ah.alignment = Alignment(horizontal="center", vertical="center")
 
-            # Precalcular valores para inyección OpenXML
-            val_salud = round(salario_2026 * 0.085, 2)
-            val_pension = round(salario_2026 * 0.12, 2)
-            val_arl = round(salario_2026 * tarifa_arl, 2)
-            val_caja = round(salario_2026 * 0.04, 2)
-            val_ces = round(salario_2026 * 0.0833, 2)
-            val_int = round(salario_2026 * 0.01, 2)
-            val_pri = round(salario_2026 * 0.0833, 2)
+            # Col AI (35): Centro de Costos Oficial Buk / Maaji
+            val_ceco = str(row.get("centro_costos") or "NA").strip()
+            c_ai = ws_nom.cell(excel_row, 35, val_ceco)
+            c_ai.border = border_thin
+            c_ai.alignment = Alignment(horizontal="center", vertical="center")
+
+            # Precalcular valores para inyección OpenXML:
+            # - Salario Integral (>= 13 SMMLV = $22,761,765): IBC 70% para Salud, Pensión, ARL, Caja, ICBF y SENA; sin Cesantías/Intereses/Prima.
+            # - Salario Ordinario > 10 SMMLV (> $17,509,050): paga Parafiscales ICBF (3%) y SENA (2%) sobre 100%.
+            es_integral_row = (salario_2026 >= 1750905 * 13) or ("integral" in str(row.get("rango_salarial", "")).lower())
+            aplica_parafiscales = es_integral_row or (salario_2026 > 1750905 * 10)
+            base_ibc = salario_2026 * 0.70 if es_integral_row else salario_2026
+
+            val_salud = round(base_ibc * 0.085, 2)
+            val_pension = round(base_ibc * 0.12, 2)
+            val_arl = round(base_ibc * tarifa_arl, 2)
+            val_caja = round(base_ibc * 0.04, 2)
+            val_icbf = round(base_ibc * 0.03, 2) if aplica_parafiscales else 0.0
+            val_sena = round(base_ibc * 0.02, 2) if aplica_parafiscales else 0.0
+            val_ces = 0.0 if es_integral_row else round(salario_2026 * 0.0833, 2)
+            val_int = 0.0 if es_integral_row else round(salario_2026 * 0.01, 2)
+            val_pri = 0.0 if es_integral_row else round(salario_2026 * 0.0833, 2)
             val_vac = round(salario_2026 * 0.0417, 2)
             val_aux_tr = 249095.0 if salario_2026 <= 2 * 1750905 else 0.0
             val_pct_inc = round((salario_2026 / salario_2025 - 1), 6) if salario_2025 > 0 else 0.0
 
             val_devengado = round(salario_2026 + val_aux_tr + aux_rod + aux_extra + he_val + com_val, 2)
-            val_costo_total = round(salario_2026 + val_salud + val_pension + val_arl + val_caja + val_ces + val_int + val_pri + val_vac + val_aux_tr + aux_rod + aux_extra + admin_temp + he_val + com_val, 2)
+            val_costo_total = round(salario_2026 + val_salud + val_pension + val_arl + val_caja + val_icbf + val_sena + val_ces + val_int + val_pri + val_vac + val_aux_tr + aux_rod + aux_extra + admin_temp + he_val + com_val, 2)
 
             nom_map[f"N{excel_row}"] = val_pct_inc
             nom_map[f"O{excel_row}"] = val_salud
             nom_map[f"P{excel_row}"] = val_pension
             nom_map[f"Q{excel_row}"] = val_arl
             nom_map[f"S{excel_row}"] = val_caja
+            nom_map[f"T{excel_row}"] = val_icbf
+            nom_map[f"U{excel_row}"] = val_sena
             nom_map[f"V{excel_row}"] = val_ces
             nom_map[f"W{excel_row}"] = val_int
             nom_map[f"X{excel_row}"] = val_pri
@@ -467,13 +501,14 @@ class NominaReportGenerator:
             nom_map[f"AF{excel_row}"] = val_costo_total
             nom_map[f"AG{excel_row}"] = val_devengado
             nom_map[f"AH{excel_row}"] = val_tipo_obra
+            nom_map[f"AI{excel_row}"] = val_ceco
 
         # Fila de Totales
         tot_row = len(df) + 2
         ws_nom.cell(tot_row, 4, "TOTAL GENERAL").font = font_bold
         ws_nom.cell(tot_row, 4).alignment = Alignment(horizontal="right")
 
-        for c_idx in [11, 12, 13, 15, 16, 17, 19, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]:
+        for c_idx in [11, 12, 13, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33]:
             col_letter = get_column_letter(c_idx)
             c_tot = ws_nom.cell(tot_row, c_idx, f"=SUM({col_letter}2:{col_letter}{tot_row-1})")
             c_tot.font = font_bold
@@ -481,29 +516,13 @@ class NominaReportGenerator:
             c_tot.fill = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
             c_tot.border = Border(top=Side(style="thin"), bottom=Side(style="double"))
 
-            # Suma precalculada para caché
+            # Suma precalculada para caché (tomada directamente de los valores ya conciliados por fila)
             if c_idx == 11:
                 col_sum = sum(round(float(r.get("salario_base", 0)) / 1.0509996, 2) for _, r in df.iterrows())
             elif c_idx in (12, 13):
                 col_sum = sum(float(r.get("salario_base", 0)) for _, r in df.iterrows())
-            elif c_idx == 15:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.085, 2) for _, r in df.iterrows())
-            elif c_idx == 16:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.12, 2) for _, r in df.iterrows())
-            elif c_idx == 17:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * float(r.get("tarifa_arl_pct", 0.00522)), 2) for _, r in df.iterrows())
-            elif c_idx == 19:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.04, 2) for _, r in df.iterrows())
-            elif c_idx == 22:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.0833, 2) for _, r in df.iterrows())
-            elif c_idx == 23:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.01, 2) for _, r in df.iterrows())
-            elif c_idx == 24:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.0833, 2) for _, r in df.iterrows())
-            elif c_idx == 25:
-                col_sum = sum(round(float(r.get("salario_base", 0)) * 0.0417, 2) for _, r in df.iterrows())
-            elif c_idx == 26:
-                col_sum = sum(249095.0 for _, r in df.iterrows() if float(r.get("salario_base", 0)) <= 2 * 1750905)
+            elif c_idx in (15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 32, 33):
+                col_sum = sum(nom_map[f"{col_letter}{_r + 2}"] for _r in range(len(df)))
             elif c_idx == 27:
                 col_sum = sum(float(r.get("auxilio_rodamiento", 0) or 0) for _, r in df.iterrows())
             elif c_idx == 28:
@@ -514,18 +533,15 @@ class NominaReportGenerator:
                 col_sum = sum(float(r.get("horas_extras", 0) or 0) for _, r in df.iterrows())
             elif c_idx == 31:
                 col_sum = sum(float(r.get("comisiones", 0) or 0) for _, r in df.iterrows())
-            elif c_idx == 32:
-                col_sum = sum(nom_map[f"AF{_r + 2}"] for _r in range(len(df)))
-            elif c_idx == 33:
-                col_sum = sum(nom_map[f"AG{_r + 2}"] for _r in range(len(df)))
             else:
                 col_sum = 0.0
             nom_map[f"{col_letter}{tot_row}"] = round(col_sum, 2)
 
-        # Borde para celda total Col AH (sin valor numérico por ser atributo)
+        # Borde para celda total Col AH y AI (sin valor numérico por ser atributos)
         ws_nom.cell(tot_row, 34, None).border = Border(top=Side(style="thin"), bottom=Side(style="double"))
+        ws_nom.cell(tot_row, 35, None).border = Border(top=Side(style="thin"), bottom=Side(style="double"))
 
-        for c in range(1, 35):
+        for c in range(1, 36):
             col_letter = get_column_letter(c)
             ws_nom.column_dimensions[col_letter].width = 16
         ws_nom.column_dimensions["B"].width = 15
@@ -540,6 +556,7 @@ class NominaReportGenerator:
         ws_nom.column_dimensions["AF"].width = 22
         ws_nom.column_dimensions["AG"].width = 20
         ws_nom.column_dimensions["AH"].width = 26
+        ws_nom.column_dimensions["AI"].width = 20
 
         # -------------------------------------------------------------------------
         # 3. HOJA: Consolidado (Evolución Headcount y Costos Dinámica)
