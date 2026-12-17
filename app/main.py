@@ -1663,15 +1663,24 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
     tot_mod = 0.0
     tot_moi = 0.0
 
+    def _sf(val, default=0.0):
+        try:
+            f = float(val)
+            return default if (pd.isna(f) or f != f) else f
+        except Exception:
+            return default
+
     for idx, r in df_sorted.iterrows():
-        sal_26 = float(r.get("salario_base", 0.0) or 0.0)
+        sal_26 = _sf(r.get("salario_base"), 0.0)
         sal_25 = round(sal_26 / 1.09, 2)
-        he = float(r.get("horas_extras", 0.0) or 0.0)
-        com = float(r.get("comisiones", 0.0) or 0.0)
-        tarifa_arl = float(r.get("tarifa_arl_pct", 0.00522) or 0.00522)
-        aux_rod = float(r.get("auxilio_rodamiento", 0.0) or 0.0)
-        aux_extra = float(r.get("auxilio_transporte_extralegal", 0.0) or 0.0)
-        admin_temp = float(r.get("administracion_temporal", 0.0) or 0.0)
+        he = _sf(r.get("horas_extras"), 0.0)
+        com = _sf(r.get("comisiones"), 0.0)
+        tarifa_arl = _sf(r.get("tarifa_arl_pct"), 0.00522)
+        if tarifa_arl <= 0.0:
+            tarifa_arl = 0.00522
+        aux_rod = _sf(r.get("auxilio_rodamiento"), 0.0)
+        aux_extra = _sf(r.get("auxilio_transporte_extralegal"), 0.0)
+        admin_temp = _sf(r.get("administracion_temporal"), 0.0)
         if ("obra" in str(r.get("tipo_contrato", "")).lower() or "temporal" in str(r.get("tipo_contrato", "")).lower()) and admin_temp == 0.0:
             admin_temp = round(sal_26 * 0.10, 2)
             

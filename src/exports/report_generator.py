@@ -312,11 +312,20 @@ class NominaReportGenerator:
             else:
                 f_ing_dt = f_ing
 
-            salario_2026 = float(row.get("salario_base", 0.0))
+            def _sf(val, default=0.0):
+                try:
+                    f = float(val)
+                    return default if (pd.isna(f) or f != f) else f
+                except Exception:
+                    return default
+
+            salario_2026 = _sf(row.get("salario_base"), 0.0)
             salario_2025 = round(salario_2026 / 1.0509996, 2)
-            tarifa_arl = float(row.get("tarifa_arl_pct", 0.00522))
-            he_val = float(row.get("horas_extras", 0.0))
-            com_val = float(row.get("comisiones", 0.0))
+            tarifa_arl = _sf(row.get("tarifa_arl_pct"), 0.00522)
+            if tarifa_arl <= 0.0:
+                tarifa_arl = 0.00522
+            he_val = _sf(row.get("horas_extras"), 0.0)
+            com_val = _sf(row.get("comisiones"), 0.0)
 
             ws_nom.cell(excel_row, 1, None).border = border_thin
             ws_nom.cell(excel_row, 2, str(row.get("documento", ""))).border = border_thin
@@ -406,9 +415,9 @@ class NominaReportGenerator:
             c_z.number_format = "$#,##0"
             c_z.border = border_thin
 
-            aux_rod = float(row.get("auxilio_rodamiento", 0.0) or 0.0)
-            aux_extra = float(row.get("auxilio_transporte_extralegal", 0.0) or 0.0)
-            admin_temp = float(row.get("administracion_temporal", 0.0) or 0.0)
+            aux_rod = _sf(row.get("auxilio_rodamiento"), 0.0)
+            aux_extra = _sf(row.get("auxilio_transporte_extralegal"), 0.0)
+            admin_temp = _sf(row.get("administracion_temporal"), 0.0)
             if ("obra" in str(row.get("tipo_contrato", "")).lower() or "temporal" in str(row.get("tipo_contrato", "")).lower()) and admin_temp == 0.0:
                 admin_temp = round(salario_2026 * 0.10, 2)
 
