@@ -1792,21 +1792,19 @@ def build_report_preview_payload(year: int = 2026, month: int = 9, custom_column
     hist_mod = {1: 350456321, 2: 344105198, 3: 376152765, 4: 397337000, 5: 360190720, 6: 269864158, 7: 349052356, 8: 332975962, 9: 318552256}
     hist_moi = {1: 1522958491, 2: 1545132060, 3: 1606143092, 4: 1700575389, 5: 1608428785, 6: 1520216451, 7: 1451534564, 8: 1443276209, 9: 1386795904}
 
-    # Cargar meses intermedios existentes (ej. Octubre cuando se consulta Noviembre)
+    # Cargar métricas reales de todos los meses previos con la misma fórmula exacta Col AF
+    from src.exports.report_generator import calcular_resumen_consolidado_df
     for m_prev in range(1, month):
-        if m_prev not in hist_hc:
-            try:
-                df_prev = load_gold_data(year, m_prev)
-                if df_prev is not None and not df_prev.empty:
-                    hist_hc[m_prev] = len(df_prev)
-                    c_prev = float(df_prev["costo_total_empleador"].fillna(0).sum())
-                    hist_costo[m_prev] = round(c_prev)
-                    is_mod_p = df_prev["clasificacion_mano_obra"].astype(str).str.contains(r"\bDirecta\b|MOD", case=False, na=False) & ~df_prev["clasificacion_mano_obra"].astype(str).str.contains("Indirecta", case=False)
-                    m_dir = float(df_prev[is_mod_p]["costo_total_empleador"].fillna(0).sum())
-                    hist_mod[m_prev] = round(m_dir)
-                    hist_moi[m_prev] = round(c_prev - m_dir)
-            except Exception:
-                pass
+        try:
+            df_prev = load_gold_data(year, m_prev)
+            if df_prev is not None and not df_prev.empty:
+                hc_p, c_p, mod_p, moi_p = calcular_resumen_consolidado_df(df_prev)
+                hist_hc[m_prev] = hc_p
+                hist_costo[m_prev] = c_p
+                hist_mod[m_prev] = mod_p
+                hist_moi[m_prev] = moi_p
+        except Exception:
+            pass
 
     # Asignar siempre las cifras reales calculadas al mes consultado
     hist_hc[month] = len(df_sorted)

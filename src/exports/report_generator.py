@@ -21,6 +21,87 @@ logger = logging.getLogger("ReportGenerator")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 
+def calcular_resumen_consolidado_df(df: pd.DataFrame) -> tuple[int, int, int, int]:
+    """
+    Calcula (head_count, costo_total_maaji, costo_mod, costo_moi) para un DataFrame Gold
+    usando exactamente la misma fórmula de 3 niveles de la Col AF del Informe Oficial:
+      - Ordinario <= 10 SMMLV: SS (100%) + Caja (4%) + Prestaciones (100%), ICBF=0, SENA=0.
+      - Ordinario > 10 SMMLV:  SS (100%) + Caja (4%) + ICBF (3%) + SENA (2%) + Prestaciones (100%).
+      - Salario Integral (>= 13 SMMLV o marcado Integral): SS + Caja + ICBF + SENA sobre 70% IBC;
+        Cesantías/Intereses/Prima = 0; Vacaciones = 4.17% sobre 100%.
+    Garantiza que costo_mod + costo_moi == costo_total_maaji al peso exacto.
+    """
+    if df is None or df.empty:
+        return 0, 0, 0, 0
+
+    from config.mapping_rules import clasificar_mod_moi
+
+    def _sf(val, default=0.0):
+        try:
+            f = float(val)
+            return default if (pd.isna(f) or f != f) else f
+        except Exception:
+            return default
+
+    tot_costo = 0.0
+    tot_mod = 0.0
+
+    for _, row in df.iterrows():
+        sal = _sf(row.get("salario_base"), 0.0)
+        he = _sf(row.get("horas_extras"), 0.0)
+        com = _sf(row.get("comisiones"), 0.0)
+        tarifa_arl = _sf(row.get("tarifa_arl_pct"), 0.00522)
+        if tarifa_arl <= 0.0:
+            tarifa_arl = 0.00522
+        aux_rod = _sf(row.get("auxilio_rodamiento"), 0.0)
+        aux_extra = _sf(row.get("auxilio_transporte_extralegal"), 0.0)
+        admin_temp = _sf(row.get("administracion_temporal"), 0.0)
+        tc_low = str(row.get("tipo_contrato", "")).lower()
+        if ("obra" in tc_low or "temporal" in tc_low) and admin_temp == 0.0:
+            admin_temp = round(sal * 0.10, 2)
+
+        es_int = (sal >= 1750905 * 13) or ("integral" in str(row.get("rango_salarial", "")).lower())
+        aplica_para = es_int or (sal > 1750905 * 10)
+        base_ibc = sal * 0.70 if es_int else sal
+
+        val_salud = round(base_ibc * 0.085, 2)
+        val_pension = round(base_ibc * 0.12, 2)
+        val_arl = round(base_ibc * tarifa_arl, 2)
+        val_caja = round(base_ibc * 0.04, 2)
+        val_icbf = round(base_ibc * 0.03, 2) if aplica_para else 0.0
+        val_sena = round(base_ibc * 0.02, 2) if aplica_para else 0.0
+        val_ces = 0.0 if es_int else round(sal * 0.0833, 2)
+        val_int = 0.0 if es_int else round(sal * 0.01, 2)
+        val_pri = 0.0 if es_int else round(sal * 0.0833, 2)
+        val_vac = round(sal * 0.0417, 2)
+        val_aux_tr = 249095.0 if sal <= 2 * 1750905 else 0.0
+
+        costo = round(
+            sal + val_salud + val_pension + val_arl + val_caja + val_icbf + val_sena
+            + val_ces + val_int + val_pri + val_vac + val_aux_tr
+            + aux_rod + aux_extra + admin_temp + he + com,
+            2,
+        )
+        tot_costo += costo
+
+        c_mo_raw = str(row.get("clasificacion_mano_obra", ""))
+        if "Directa" in c_mo_raw and "Indirecta" not in c_mo_raw:
+            tot_mod += costo
+        elif "Indirecta" not in c_mo_raw:
+            mo_calc = clasificar_mod_moi(
+                row.get("cargo_nombre", ""),
+                row.get("area_nombre", ""),
+                row.get("centro_costos", ""),
+            )
+            if "Directa" in mo_calc and "Indirecta" not in mo_calc:
+                tot_mod += costo
+
+    costo_r = round(tot_costo)
+    mod_r = round(tot_mod)
+    moi_r = costo_r - mod_r
+    return len(df), costo_r, mod_r, moi_r
+
+
 def _inject_cached_values_into_xlsx(file_path: Path, values_map: dict):
     """
     Inyecta valores precalculados directamente en las etiquetas <v> del OpenXML de Excel (.xlsx).
@@ -594,24 +675,41 @@ class NominaReportGenerator:
         hist_mod = {1: 350456321, 2: 344105198, 3: 376152765, 4: 397337000, 5: 360190720, 6: 269864158, 7: 349052356, 8: 332975962, 9: 318552256}
         hist_moi = {1: 1522958491, 2: 1545132060, 3: 1606143092, 4: 1700575389, 5: 1608428785, 6: 1520216451, 7: 1451534564, 8: 1443276209, 9: 1386795904}
 
-        # Cargar métricas reales de Parquets Gold existentes para meses previos
-        for m_prev in range(1, 13):
+        # Cargar métricas reales Cloud-First (Azure Data Lake -> fallback local) con fórmula exacta Col AF
+        azure_ok = False
+        try:
+            from src.database.azure_data_service import azure_data_service
+            azure_ok = azure_data_service.is_connected()
+        except Exception:
+            azure_ok = False
+
+        for m_prev in range(1, len(meses_activos) + 1):
             if m_prev != month:
-                p_prev = self.gold_dir / f"fact_nomina_{year}_{m_prev:02d}.parquet"
-                if p_prev.exists():
+                df_prev = None
+                if azure_ok:
                     try:
-                        df_prev = pd.read_parquet(p_prev)
-                        hist_hc[m_prev] = len(df_prev)
-                        c_prev = float(df_prev["costo_total_empleador"].sum())
-                        hist_costo[m_prev] = round(c_prev)
-                        is_mod_prev = df_prev.get("clasificacion_mano_obra", pd.Series(dtype=str)).astype(str).str.contains(r"\bDirecta\b|MOD", case=False) & ~df_prev.get("clasificacion_mano_obra", pd.Series(dtype=str)).astype(str).str.contains("Indirecta", case=False)
-                        m_direct = float(df_prev[is_mod_prev]["costo_total_empleador"].sum())
-                        if m_direct == 0:
-                            m_direct = float(df_prev[df_prev["cargo_nombre"].astype(str).str.contains("Confecci|Corte|Planta|Costura|Muestra|Patronist", case=False, na=False)]["costo_total_empleador"].sum())
-                        hist_mod[m_prev] = round(m_direct)
-                        hist_moi[m_prev] = round(c_prev - m_direct)
+                        df_prev = azure_data_service.get_gold_nomina(year, m_prev)
                     except Exception as e:
-                        logger.warning(f"Error leyendo histórico para mes {m_prev}: {e}")
+                        logger.warning(f"Error consultando Azure para Consolidado mes {m_prev}: {e}")
+                        azure_ok = False
+
+                if df_prev is None or df_prev.empty:
+                    p_prev = self.gold_dir / f"fact_nomina_{year}_{m_prev:02d}.parquet"
+                    if p_prev.exists():
+                        try:
+                            df_prev = pd.read_parquet(p_prev)
+                        except Exception as e:
+                            logger.warning(f"Error leyendo histórico local para mes {m_prev}: {e}")
+
+                if df_prev is not None and not df_prev.empty:
+                    try:
+                        hc_p, c_p, mod_p, moi_p = calcular_resumen_consolidado_df(df_prev)
+                        hist_hc[m_prev] = hc_p
+                        hist_costo[m_prev] = c_p
+                        hist_mod[m_prev] = mod_p
+                        hist_moi[m_prev] = moi_p
+                    except Exception as e:
+                        logger.warning(f"Error calculando Consolidado para mes {m_prev}: {e}")
 
         # Calcular valores reales de MOD y MOI a partir de Col AF y Col AH de la hoja de Nómina
         mod_val = round(sum(nom_map[f"AF{_r + 2}"] for _r in range(len(df)) if "Directa" in str(nom_map.get(f"AH{_r + 2}", "")) and "Indirecta" not in str(nom_map.get(f"AH{_r + 2}", ""))), 2)
